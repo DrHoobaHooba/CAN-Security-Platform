@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Literal
 
 from can_security_platform.analysis import Profiler
+from can_security_platform.baseline import validate_baseline_bundle
 from can_security_platform.campaign_validation import validate_campaign_bundle
 from can_security_platform.capture_import import validate_import_bundle
 from can_security_platform.config import ProfileConfig, StrictModel
@@ -21,7 +22,7 @@ class ValidationCheck(StrictModel):
 class ArtifactValidation(StrictModel):
     schema_version: Literal[1] = 1
     valid: bool
-    kind: Literal["capture", "analysis", "plan", "campaign", "import", "unknown"]
+    kind: Literal["capture", "analysis", "plan", "campaign", "import", "baseline", "unknown"]
     execution_status: str | None
     checks: list[ValidationCheck]
     limitations: list[str]
@@ -41,7 +42,9 @@ def validate_artifacts(
     directory: Path, *, evidence: Path | None = None, source: Path | None = None
 ) -> ArtifactValidation:
     checks: list[ValidationCheck] = []
-    kind: Literal["capture", "analysis", "plan", "campaign", "import", "unknown"] = "unknown"
+    kind: Literal["capture", "analysis", "plan", "campaign", "import", "baseline", "unknown"] = (
+        "unknown"
+    )
     execution_status: str | None = None
     phase = "artifact_files"
     try:
@@ -49,13 +52,33 @@ def validate_artifacts(
         has_summary = (directory / "summary.json").exists()
         has_campaign = (directory / "campaign.json").exists()
         has_import = (directory / "import.json").exists()
-        if sum((has_plan, has_summary, has_campaign)) != 1:
-            raise ValueError("directory must contain one plan.json, summary.json or campaign.json")
+        has_baseline = (directory / "baseline.json").exists()
+        if sum((has_plan, has_summary, has_campaign, has_baseline)) != 1:
+            raise ValueError(
+                "directory must contain exactly one plan.json, summary.json, "
+                "campaign.json or baseline.json"
+            )
         if has_import and not has_summary:
             raise ValueError("import bundle requires summary.json")
         if source is not None and not has_import:
             raise ValueError("--source is only for capture-import directories")
-        if has_import:
+        if has_baseline:
+            kind = "baseline"
+            phase = "baseline_consistency"
+            if evidence is None:
+                raise ValueError(
+                    "baseline references external evidence; supply --evidence explicitly"
+                )
+            baseline = validate_baseline_bundle(directory, evidence)
+            execution_status = baseline.status
+            checks.append(
+                ValidationCheck(
+                    name=phase,
+                    status="passed",
+                    detail="Explicit evidence reproduces policy evaluation, findings and report.",
+                )
+            )
+        elif has_import:
             kind = "import"
             phase = "import_consistency"
             if evidence is not None:

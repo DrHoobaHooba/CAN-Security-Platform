@@ -12,7 +12,7 @@ class EvidenceScan:
     sha256: str
     records: int
     mode: Literal["simulation", "hardware"] | None
-    schema_version: int | None
+    schema_version: Literal[1, 2] | None
     source_channel: str | None
 
 
@@ -21,7 +21,7 @@ def _read_records(
 ) -> Iterator[EvidenceRecord]:
     previous_monotonic = 0
     origin: str | None = None
-    schema_version: int | None = None
+    schema_version: Literal[1, 2] | None = None
     source_channel: str | None = None
     previous_source_line = 0
     with path.open("rb") as handle:
@@ -68,7 +68,7 @@ def scan_evidence(
     digest = hashlib.sha256()
     count = 0
     mode: Literal["simulation", "hardware"] | None = None
-    schema_version: int | None = None
+    schema_version: Literal[1, 2] | None = None
     source_channel: str | None = None
     for record in _read_records(path, digest.update):
         if consume is not None:

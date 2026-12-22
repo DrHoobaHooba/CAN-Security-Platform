@@ -1,7 +1,7 @@
 # CAN Security Platform
 
 Portable raw CAN observation and bounded assessment for authorized, isolated benches.
-Current version: **0.4.0**.
+Current version: **0.5.0**.
 
 Hardware campaigns can transmit explicitly approved Classic CAN cases. There is no
 unbounded/random traffic mode, protocol-specific discovery, automatic recovery or device reset.
@@ -12,6 +12,7 @@ Implemented workflows:
 - Bounded passive observation with explicit simulation or hardware mode.
 - Strict offline PCAN TRC, Vector ASC and candump text imports with source snapshots.
 - Offline traffic profiling and descriptive baseline comparison.
+- Policy-driven baseline length/count/timing checks with evidence-referenced findings.
 - Deterministic, allowlisted Classic CAN case planning with complete previews.
 - Offline artifact consistency checks, including recomputed profiles and source hashes.
 - Guarded campaign execution: baseline, paced cases, post-observation, aborts and wire-intent evidence.
@@ -180,6 +181,81 @@ Keep source files unchanged during import/verification; hashing is not authentic
 Imported evidence works with analysis, comparison and allowlisted planning. Imported
 CAN FD does **not** enable FD hardware or FD campaigns; planning still selects Classic
 CAN RX data only. Review source trust and all hardware gates independently.
+
+## Policy-driven baseline checks
+
+`compare` describes differences between two summaries. `check-baseline` instead scans
+canonical JSONL against explicit operator-supplied expectations; it does not learn
+rules automatically or treat unusual traffic as a security finding.
+The supplied policy describes all three simulator streams, not a physical device.
+Use it with at least six simulated frames. For external captures, import first.
+
+```powershell
+.\.venv\Scripts\can-base-sec.exe check-baseline `
+  --input .\reports\RUN_ID\evidence.jsonl `
+  --profile .\config\baseline.example.yaml --output .\reports\baseline-checks
+
+.\.venv\Scripts\can-base-sec.exe validate-artifacts `
+  --artifact-dir .\reports\baseline-checks\CHECK_ID `
+  --evidence .\reports\RUN_ID\evidence.jsonl
+```
+
+Each unique bundle contains `run.json`, `baseline.json` and escaped, standalone
+`report.html`. JSON includes the exact policy, evaluator version, source hash/origin,
+source schema/channel, traffic profile, every rule's observed count/timing coverage,
+and deterministically ordered, aggregated findings.
+Findings retain total occurrences and first/last samples: canonical sequence, original
+import line/channel where present, observed value and the preceding record for intervals.
+Missing-stream findings have no fabricated evidence reference.
+Count violations are one finding occurrence per stream/window, not one per missing/excess
+frame; length/interval/unexpected-stream occurrences count individual observed events.
+This is bounded aggregation, not silent truncation of occurrence counts.
+
+### Baseline policy
+
+- Require `evidence_mode: simulation|hardware`; a mismatched source fails explicitly.
+- Declare up to 64 unique stream rules with `arbitration_id`, `is_extended_id` and
+  `allowed_lengths`. Optional `is_fd`, `kind: data|remote|error` and `is_rx` distinguish
+  FD, remote/error and TX-echo streams; they are not merged with ordinary RX data.
+- Lengths are decoded DLC bytes (requested DLC for RTR), not encoded wire DLC.
+  FD accepts only representable decoded lengths and remains offline-only.
+- `min_count` defaults to 1; optional `max_count` sets a window-level upper bound.
+  Set `min_count: 0` for optional presence. Counts apply to supplied evidence, not an
+  inferred observation duration or physical node population.
+- Optional `min_interval_ms`/`max_interval_ms` bound each consecutive matching-stream
+  source-timestamp interval, not mean timing or adjacent unrelated records.
+  Boundaries are inclusive and fractional milliseconds are supported.
+  Comparisons use decimal representations of recorded timestamps, without an implicit
+  tolerance. Choose explicit bounds appropriate to source precision and bench variability.
+- Unknown streams are reported by default; `unexpected_streams: allow` intentionally
+  permits them but still parses/profiles them and applies all input/stream budgets.
+- Defaults permit 1,000,000 input frames and 4,096 observed streams; overrides remain
+  finite. Exceeded limits, empty/malformed evidence, inconsistent source provenance and
+  impossible policy budgets fail, never produce passing partial checks.
+
+For timing-configured rules, clock regressions are `not_evaluated` findings, not device failures.
+Negative intervals are skipped; the next pair starts at the regressed timestamp.
+Zero/one matching record cannot evaluate timing, even if a rule permits zero occurrences.
+Leading/trailing silence is not inferred, and receipt clocks are never substituted.
+Samples express intervals as decimal millisecond strings to preserve recorded decimal
+differences; count/length samples are integers.
+
+Execution `status: completed` means the offline scan finished. Its separate assessment is:
+
+- `no_policy_deviations` (exit **0**): no declared policy deviation or unevaluated timing.
+  **Not a security pass, conformance claim or device-health verdict.**
+- `policy_deviations` (exit **4**): at least one observed policy deviation; this takes
+  precedence over any additional unevaluated timing.
+- `inconclusive` (exit **5**): no observed policy deviation, but configured timing could
+  not be fully evaluated.
+
+Evidence remains external; only its basename is stored for display. Validation requires
+explicit `--evidence`, checks its full byte hash, re-evaluates the complete policy and
+compares findings, references, coverage, profile, manifest and HTML. Artifact validity
+does not turn a deviation/inconclusive assessment into success. Coordinated modifications
+can still pass unauthenticated consistency checks.
+Parse/validation failure or cancellation during evaluation creates no result directory.
+Storage failure during final writing may leave incomplete artifacts, never a valid result.
 
 ## Deterministic offline test planning
 
@@ -380,7 +456,8 @@ artifacts can pass internal checks; establish source trust independently.
 
 Exit codes: `0` completed or artifact checks passed (not a security pass),
 `1` validation/execution failure,
-`2` command-line syntax error, `3` campaign guard abort, `130` cancelled.
+`2` command-line syntax error, `3` campaign guard abort,
+`4` baseline policy deviations, `5` baseline inconclusive, `130` cancelled.
 Empty captures are completed observations
 with zero frames, not evidence that a target is absent.
 
@@ -389,10 +466,43 @@ with zero frames, not evidence that a target is absent.
 ```powershell
 .\.venv\Scripts\python.exe -m pytest
 .\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m mypy
+.\.venv\Scripts\python.exe -m mypy src .github\scripts\verify_wheel.py
 ```
 
 Tests use simulation and fake adapters only; they never connect to hardware.
 The test suite blocks unmocked `can.Bus` construction globally.
+
+### Continuous integration and wheel verification
+
+GitHub Actions runs on pushes to `main`, pull requests and manual dispatch:
+
+- Tests on Ubuntu 24.04 and Windows with Python 3.11, 3.12, 3.13 and 3.14.
+- Ruff lint/format checks and strict mypy, including the packaging verifier.
+- Wheel builds on both operating systems. Each installs into a fresh temporary venv
+  and runs outside the checkout: isolated import/version verification, both CLI entry
+  points, exactly 1,000 simulated frames, baseline checks, planning and artifact validation.
+- Read-only repository permissions, commit-pinned actions, no retained checkout
+  credentials, finite job timeouts and cancellation of superseded runs.
+
+The test matrix installs the built project normally, not editable, so missing packaged
+modules cannot be hidden by a source checkout. The wheel verifier removes inherited
+Python import paths and checks that the imported module lives inside its clean venv.
+No CAN adapters, user-supplied secrets, package publishing or report uploads are involved.
+Temporary wheel-verification environments and synthetic reports are removed on exit.
+
+Run the same packaging check locally after building the current version:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip wheel . --no-deps --wheel-dir .\dist
+.\.venv\Scripts\python.exe .\.github\scripts\verify_wheel.py
+```
+
+The verifier requires exactly one wheel matching the version in `pyproject.toml`.
+Other archived versions in the wheel directory are ignored. It installs the wheel's
+declared dependencies and therefore may require network access.
+Workflow configuration/local Windows checks are not proof that the hosted Linux or
+other Python jobs passed: inspect the actual GitHub Actions run after pushing.
+CI does not qualify real PCAN/SocketCAN hardware or establish lossless capture.
+
 No license has been selected yet; choose one before redistribution.
 See [architecture and next milestones](docs/ARCHITECTURE.md).

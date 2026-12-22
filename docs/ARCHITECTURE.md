@@ -14,6 +14,7 @@ CLI -> validated profile -> explicit simulation or receive-only python-can sourc
 JSONL -> schema/sequence/origin validation -> profiler -> offline report
 ASC/TRC/candump -> bounded raw snapshot -> strict decoder/channel policy -> schema-2 JSONL
 Completed summaries -> descriptive baseline comparison -> comparison JSON
+JSONL + explicit baseline policy -> bounded per-stream checks -> evidence-referenced JSON/HTML
 JSONL + explicit allowlist policy -> deterministic offline plan -> full JSONL/HTML previews
 Saved artifacts + explicit external evidence -> consistency checks -> validation result
 Reviewed plan + independent execution policy + authorization -> preflight
@@ -88,7 +89,7 @@ byte hash, source mode, software/generator versions, policy, templates and compl
 Preview loading verifies the content hash and regenerates the cases. No execution
 semantics, transport configuration or hardware authorization is implied by a plan.
 
-`validation.py` dispatches capture/analysis, import, plan and campaign checks. Report validation
+`validation.py` dispatches capture/analysis, import, baseline, plan and campaign checks. Report validation
 reuses the profiler and HTML renderer rather than a second interpretation of statistics.
 Plan validation reuses the generator and preview renderers. Explicit source verification
 is optional for self-contained plans and mandatory for externally referenced analyses.
@@ -98,6 +99,32 @@ artifacts from completed execution and reports unprofiled trailing evidence reco
 
 All verification is unauthenticated consistency checking, not evidence that the source
 is trusted, the capture is complete, the device is healthy, or planned payloads are safe.
+
+## Policy-driven baseline evaluation
+
+`baseline.py` owns strict baseline policy, evaluator `baseline-policy-v1`, findings and
+JSON/HTML bundles. Rules describe complete stream identity, decoded length, window counts
+and optional consecutive-source-interval bounds. They are operator expectations, not an
+automatically learned traffic model. Source mode must match the policy.
+
+Evaluation reuses `scan_evidence` for schema/order/origin/channel validation and hashing
+the exact parsed bytes, and the shared bounded profiler for global traffic statistics.
+State retains one previous record per declared stream and one aggregate per finding kind/
+stream, with exact occurrence count and first/last samples. Imported references preserve
+source lines/channels; missing observations never invent frame references.
+All records count toward budgets, even intentionally permitted unknown streams.
+
+Timing uses decimal differences of recorded source timestamps and explicit inclusive
+millisecond bounds. Regressions and insufficient pairs produce unevaluated timing,
+not vulnerability/crash assertions or successful timing checks. Outcome distinguishes
+deviations, no declared deviations and inconclusive timing; deviations take precedence.
+No inference about source authenticity, equal capture windows or boundary silence is made.
+
+The complete evaluation succeeds before allocating a result directory. Bundles include
+the startup policy, evaluator output and standalone HTML; storage failure can leave an
+incomplete bundle. Validation requires explicit canonical evidence and re-evaluates the
+entire result, including references and source hash, rather than trusting saved findings.
+External paths are not automatically followed. No adapter or campaign execution is involved.
 
 ## Guarded campaigns
 
@@ -135,6 +162,26 @@ authorization/manifest, journal order/counts, spacing, baseline/completion windo
 hash and HTML representation offline. It allows consistently recorded partial failed/
 aborted/cancelled campaigns, but does not turn them into successful assessments.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` defines Windows/Ubuntu tests for Python 3.11-3.14, a separate
+lint/format/type job and wheel verification on both operating systems. Actions are
+pinned to verified commits, repository permissions are read-only and checkout credentials
+are not retained. Jobs use finite timeouts; newer runs cancel superseded work.
+PR code receives no publishing secrets or write-token permissions. No hardware/network
+interface configuration or active campaign is part of CI.
+
+Tests install the project non-editably. `.github/scripts/verify_wheel.py` independently
+installs the current wheel and dependencies into a temporary venv outside the checkout.
+It clears inherited Python import overrides and verifies module origin under isolated
+Python before exercising installed CLI simulation, baseline checks, planning and artifact
+regeneration. Temporary environments and reports are cleaned up; no artifacts are uploaded.
+The same standard-library verifier runs locally using the project venv's interpreter.
+
+Local validation of a workflow is distinct from an actual hosted run. The matrix describes
+intended coverage until GitHub executes it; neither hosted tests nor packaging smoke checks
+qualify real adapter behavior or physical bus safety.
+
 ## Qualification still required
 
 1. Verify PCAN/driver/runtime versions and silent behavior using independent equipment.
@@ -157,7 +204,7 @@ Current capability status:
 
 ## Subsequent implementation
 
-1. Add additional capture formats and richer offline baseline analysis as needed.
+1. Evaluate bounded BLF decoding before claiming BLF support.
 2. Qualify the current passive workflow on PCAN, with independent capture and silent-mode checks.
 3. Extend health monitoring with independently verified device-specific read-only oracles,
    without treating a timeout alone as a crash.
