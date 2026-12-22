@@ -1,0 +1,8 @@
+schema_version: 1
+capture:
+  duration_seconds: 10.0
+  max_frames: 1000
+  max_streams: 4096
+simulation:
+  seed: 1
+  frames: 1000

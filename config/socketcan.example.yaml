@@ -1,0 +1,9 @@
+schema_version: 1
+# Linux only. Configure bitrate and controller listen-only outside this tool.
+transport:
+  interface: socketcan
+  channel: can0
+capture:
+  duration_seconds: 10.0
+  max_frames: 10000
+  max_streams: 4096
